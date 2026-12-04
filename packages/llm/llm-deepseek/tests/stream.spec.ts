@@ -95,6 +95,21 @@ describe('Messages stream', () => {
       { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
   })
 
+  it('fails a length-limited response that emitted and billed nothing as EMPTY_RESPONSE', async () => {
+    const silent = { ...start, message: { ...start.message, usage: { input_tokens: 0, output_tokens: 0 } } }
+    await expect(chunks(translate(events([silent,
+      { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+      { type: 'message_stop' }]), MODEL))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })
+  })
+
+  it('keeps the truncation reason for a length-limited response that billed input tokens', async () => {
+    const billed = { ...start, message: { ...start.message, usage: { input_tokens: 12, output_tokens: 0 } } }
+    const result = await chunks(translate(events([billed,
+      { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+      { type: 'message_stop' }]), MODEL))
+    expect(result.at(-1)).toMatchObject({ reason: { kind: 'max-tokens' } })
+  })
+
   it('refuses unsupported response content, empty responses and premature EOF', async () => {
     await expect(chunks(translate(events([start, { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'x' } }]), MODEL))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
     await expect(chunks(translate(events([start, ...end()]), MODEL))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })

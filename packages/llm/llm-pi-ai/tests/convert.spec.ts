@@ -846,6 +846,22 @@ describe('toStreamChunks', () => {
     })
   })
 
+  it('maps an empty length done to a retryable EMPTY_RESPONSE finish', async () => {
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'done', reason: 'length', message: assistant({ stopReason: 'length' }) },
+    )))
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          message: 'model "deepseek-v4-flash" returned a length-limited response with no content',
+          code: EMPTY_RESPONSE_CODE,
+        },
+      },
+    })
+  })
+
   it('rejects a stream that ends without done or error', async () => {
     await expect(collect(toStreamChunks(feed({ type: 'start', partial: assistant() }))))
       .rejects.toThrow(/without done\/error/)
@@ -887,6 +903,21 @@ describe('mapStopReason / mapUsage', () => {
         code: EMPTY_RESPONSE_CODE,
       },
     })
+  })
+
+  it('classifies a length stop with no content as an EMPTY_RESPONSE error', () => {
+    expect(mapStopReason(assistant({ stopReason: 'length' }))).toEqual({
+      kind: 'error',
+      failure: {
+        message: 'model "deepseek-v4-flash" returned a length-limited response with no content',
+        code: EMPTY_RESPONSE_CODE,
+      },
+    })
+  })
+
+  it('keeps a thinking-only length stop a truncation (any block counts as content)', () => {
+    expect(mapStopReason(assistant({ stopReason: 'length', content: [{ type: 'thinking', thinking: 'mull' }] })))
+      .toEqual({ kind: 'max-tokens' })
   })
 
   it('keeps a thinking-only stop successful (any block counts as content)', () => {

@@ -161,7 +161,10 @@ export async function* translate(events: AsyncIterable<Record<string, unknown>>,
         throw refused
       }
       if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
-      if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
+      // A terminal reason that produced no content blocks and billed no tokens is a degenerate
+      // completion, not a silent success or a truncation: `max_tokens` with nothing emitted would
+      // surface as an empty truncated turn. Both reasons fail as the retryable EMPTY_RESPONSE.
+      if (blocks.size === 0 && (reason.kind === 'stop' || (reason.kind === 'max-tokens' && usage.totalTokens === 0))) throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
       // Truncated tool JSON is retained in the stream, then pruned by the shared assembler.
       if (reason.kind !== 'max-tokens') {
         for (const { content } of blocks.values()) {

@@ -81,9 +81,10 @@ function classifyPiAiError(message: string): BuiltinLlmFailureCode {
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
  * @returns the mapped harness reason. Recognized error text, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
- *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks maps to an
- *   `EMPTY_RESPONSE` error, while terminal `pending` and `deferred` states map
- *   to non-retryable `PI_AI_ERROR` failures.
+ *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks, or a `length`
+ *   with no content blocks and no billed tokens, maps to an `EMPTY_RESPONSE`
+ *   error, while terminal `pending` and `deferred` states map to non-retryable
+ *   `PI_AI_ERROR` failures.
  */
 export function mapStopReason(message: AssistantMessage, contextWindow?: number): FinishReason {
   const piAiOverflow = isContextOverflow(message, contextWindow)
@@ -114,7 +115,24 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number)
         }
       }
       return { kind: 'stop' }
-    case 'length': return { kind: 'max-tokens' }
+    case 'length':
+      // A length stop that produced no content blocks and billed no tokens is a
+      // degenerate completion, not a truncation: the provider reported its output
+      // cap without emitting or consuming anything, which relays answering with
+      // an `incomplete` terminal event and zero usage do. Reporting `max-tokens`
+      // would end the turn behind a truncation notice and skip the retry the empty
+      // `stop` above already gets. Billed tokens keep the provider's truncation
+      // reason, including a zero-output response that filled the context window.
+      if (message.content.length === 0 && message.usage.totalTokens === 0) {
+        return {
+          kind: 'error',
+          failure: {
+            message: `model "${message.model}" returned a length-limited response with no content`,
+            code: EMPTY_RESPONSE_CODE,
+          },
+        }
+      }
+      return { kind: 'max-tokens' }
     case 'toolUse': return { kind: 'tool-calls' }
     case 'pending': return {
       kind: 'error',
